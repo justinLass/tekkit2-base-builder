@@ -1,0 +1,31 @@
+local size = 100
+
+for row = 1, size do
+
+    for col = 1, size do
+
+        turtle.select(1)
+        turtle.placeDown()
+
+        if col < size then
+            turtle.forward()
+        end
+    end
+
+    if row < size then
+
+        if row % 2 == 1 then
+            turtle.turnRight()
+            turtle.forward()
+            turtle.turnRight()
+        else
+            turtle.turnLeft()
+            turtle.forward()
+            turtle.turnLeft()
+        end
+
+    end
+
+end
+
+print("Boden 1 fertig!")
