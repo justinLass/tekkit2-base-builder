@@ -1,4 +1,4 @@
-local size = 100
+local size = 10
 
 for row = 1, size do
 
