@@ -1,26 +1,39 @@
 local size = 10
 
+local function vor()
+  while not turtle.forward() do
+    if turtle.getFuelLevel() == 0 then
+      print("Kein Treibstoff!")
+    else
+      print("Weg blockiert!")
+    end
+    sleep(2)
+  end
+end
+
+local function legen()
+  while not turtle.detectDown() do
+    for s = 1, 16 do
+      turtle.select(s)
+      if turtle.placeDown() then return end
+    end
+    print("Bitte Bloecke nachfuellen!")
+    sleep(5)
+  end
+end
+
 for row = 1, size do
-
-    for col = 1, size do
-
-        turtle.select(1)
-        turtle.placeDown()
-
-        if col ~= size then
-            turtle.forward()
-        end
-
-    end
-
-    if row ~= size then
-
-        turtle.turnLeft()
-        turtle.forward()
-        turtle.turnLeft()
-
-    end
-
+  for col = 1, size do
+    legen()
+    if col < size then vor() end
+  end
+  if row < size then
+    local dreh = turtle.turnRight
+    if row % 2 == 1 then dreh = turtle.turnLeft end
+    dreh()
+    vor()
+    dreh()
+  end
 end
 
 print("Boden fertig!")
