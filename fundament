@@ -1,0 +1,123 @@
+-- fundament <laenge> <breite> [startreihe]
+-- Baut nach vorne und nach rechts, Bloecke unter die Turtle.
+-- Kiste mit Bloecken und Kohle direkt UEBER die Startposition.
+local args = {...}
+local laenge = tonumber(args[1]) or 100
+local breite = tonumber(args[2]) or laenge
+local start = tonumber(args[3]) or 1
+
+-- Position relativ zum Start, dir: 0 vorne, 1 rechts, 2 hinten, 3 links
+local f, r, dir = 0, 0, 0
+
+local function fuel()
+  local l = turtle.getFuelLevel()
+  if l == "unlimited" then return math.huge end
+  return l
+end
+
+local function drehe(ziel)
+  local d = (ziel - dir) % 4
+  if d == 3 then
+    turtle.turnLeft()
+  else
+    for i = 1, d do turtle.turnRight() end
+  end
+  dir = ziel
+end
+
+local function schritt(ziel)
+  drehe(ziel)
+  while not turtle.forward() do
+    if fuel() == 0 then
+      print("Kein Treibstoff! Kohle einlegen.")
+      for s = 1, 16 do
+        turtle.select(s)
+        turtle.refuel(1)
+      end
+    else
+      print("Weg blockiert!")
+    end
+    sleep(2)
+  end
+  if dir == 0 then f = f + 1
+  elseif dir == 1 then r = r + 1
+  elseif dir == 2 then f = f - 1
+  else r = r - 1 end
+end
+
+local function gehe(zf, zr)
+  while r > zr do schritt(3) end
+  while r < zr do schritt(1) end
+  while f > zf do schritt(2) end
+  while f < zf do schritt(0) end
+end
+
+-- Sucht einen Slot mit Bloecken (Kohle zaehlt nicht)
+local function blockSlot()
+  for s = 1, 16 do
+    if turtle.getItemCount(s) > 0 then
+      turtle.select(s)
+      if not turtle.refuel(0) then return s end
+    end
+  end
+end
+
+local function tanken()
+  for s = 1, 16 do
+    turtle.select(s)
+    while fuel() < 19000 and turtle.refuel(1) do end
+  end
+end
+
+-- Nur an der Startposition aufrufen
+local function laden()
+  local weg = 2 * (laenge + breite) + 100
+  while true do
+    turtle.select(1)
+    while turtle.suckUp() do end
+    tanken()
+    turtle.select(1)
+    while turtle.suckUp() do end
+    if blockSlot() and fuel() > weg then return end
+    if fuel() <= weg then
+      print("Kohle in die Kiste legen!")
+    else
+      print("Bloecke in die Kiste legen!")
+    end
+    sleep(10)
+  end
+end
+
+local function nachladen()
+  local zf, zr = f, r
+  print("Hole Nachschub...")
+  gehe(0, 0)
+  laden()
+  gehe(zf, zr)
+end
+
+local function legen()
+  while not turtle.detectDown() do
+    if not blockSlot() then
+      nachladen()
+    elseif not turtle.placeDown() then
+      print("Kann hier nicht bauen!")
+      sleep(5)
+    end
+  end
+end
+
+laden()
+for reihe = start, breite do
+  print("Reihe " .. reihe .. " von " .. breite)
+  for i = 1, laenge do
+    local ziel = i - 1
+    if (reihe - start) % 2 == 1 then ziel = laenge - i end
+    gehe(ziel, reihe - 1)
+    if fuel() < f + r + 20 then nachladen() end
+    legen()
+  end
+end
+gehe(0, 0)
+drehe(0)
+print("Fundament fertig!")
