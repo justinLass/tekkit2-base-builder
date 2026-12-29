@@ -1,0 +1,235 @@
+-- mauer [tor] [schicht]
+-- Baut eine Seite der 100x100 Mauer mit Eckturm.
+-- Kisten: HINTER der Turtle dunkel, RECHTS hell, VORNE Lampen
+local args = {...}
+local tor, start = false, nil
+for _, a in ipairs(args) do
+  if a == "tor" then tor = true end
+  if tonumber(a) then start = tonumber(a) end
+end
+
+local HOEHE = 26
+local DATEI = "mauer.schicht"
+local HI, HD = 14, 8 -- Startplatz: 14 entlang, 8 nach innen
+local SLOTS = {D = {1, 11}, H = {12, 12}, L = {13, 15}}
+local NAME = {D = "Dunkle Bloecke", H = "Helle Bloecke", L = "Lampen"}
+
+-- D dunkel, H hell, L Lampe, nil = leer
+local abs, max, min, floor = math.abs, math.max, math.min, math.floor
+
+-- halbe Breite je Hoehe (y = 0, 1, 2, ...)
+local TURM = {5,5,5,4,4,4,3,3,3,3,3,3,3,3,3,4,5,5,4,3,2}
+local WAND = {3,3,2,2,1,1,1,1,2,3,3,2}
+
+local function eckturm(i, d, y)
+  local a, b = abs(i - 5), abs(d - 5)
+  local m, n = max(a, b), min(a, b)
+  local w = TURM[y + 1]
+  if not w then
+    if m == 0 and y <= 25 then return "L" end
+    if m + n == 1 and y <= 22 then return "D" end
+    return nil
+  end
+  if m > w or n == m and m == w and w > 2 then return nil end
+  if y == 20 then return "H" end
+  if y == 19 then
+    if m == w then return "L" end
+    return "D"
+  end
+  if y >= 17 then
+    if y == 17 and m == w then return "H" end
+    return "D"
+  end
+  if m < w - 1 then return nil end
+  if y == 15 then return "L" end
+  if n == 0 and y >= 1 and y <= 14 then return "L" end
+  return "D"
+end
+
+local function torhaus(c, e, y)
+  local b = 11 - floor(y / 2)
+  local t = 3
+  if y > 10 then t = 2 end
+  if y > 14 or c > b or e > t then return nil end
+  if c < 4 and y < 7 or c < 3 and y == 7 then return nil end
+  if y == 14 then
+    if e == 0 then return "L" end
+    return "D"
+  end
+  if e == t then
+    if y <= 7 and c < 5 and c > 4 then return "L" end
+    if y == 8 and c < 4 then return "L" end
+    if y == 7 and c < 4 then return "L" end
+    if c > b - 2 and c < b - 1 and y >= 1 and y <= 11 then return "L" end
+    if y == 11 and c < b - 1 then return "L" end
+  end
+  return "D"
+end
+
+local function wand(c, e, y)
+  local w = WAND[y + 1]
+  if not w then return nil end
+  local r = (c - 5.5) % 11
+  local rippe = r <= 1 or r >= 10
+  if rippe and y >= 1 and y <= 10 then
+    if e == 3 and r == 0 and y <= 9 then return "L" end
+    if e == 3 and y == 10 then return "H" end
+    return "D"
+  end
+  if e > w then return nil end
+  if y == 11 then
+    if e == 0 then return "L" end
+    return "D"
+  end
+  if e == w and (y == 5 or y == 6 or y == 8) then return "L" end
+  return "D"
+end
+
+local function plan(i, d, y)
+  if i <= 10 then return eckturm(i, d, y) end
+  if d > 6 or i > 88 then return nil end
+  local c, e = abs(i - 49.5), abs(d - 3)
+  if tor and c < 11 then
+    local m = torhaus(c, e, y)
+    if m or c < 4 then return m end
+  end
+  return wand(c, e, y)
+end
+
+-- Position, dir: 0 vorne, 1 rechts, 2 hinten, 3 links
+local i, d, y, dir = HI, HD, 0, 0
+
+local function fuel()
+  local l = turtle.getFuelLevel()
+  if l == "unlimited" then return math.huge end
+  return l
+end
+
+local function drehe(ziel)
+  local n = (ziel - dir) % 4
+  if n == 3 then
+    turtle.turnLeft()
+  else
+    for _ = 1, n do turtle.turnRight() end
+  end
+  dir = ziel
+end
+
+local function fahre(fn)
+  while not fn() do
+    if fuel() == 0 then
+      print("Kein Treibstoff! Kohle in Slot 16.")
+      turtle.select(16)
+      turtle.refuel()
+    else
+      print("Weg blockiert!")
+    end
+    sleep(2)
+  end
+end
+
+local function gehe(zi, zd)
+  while i > zi do drehe(2) fahre(turtle.forward) i = i - 1 end
+  while i < zi do drehe(0) fahre(turtle.forward) i = i + 1 end
+  while d > zd do drehe(3) fahre(turtle.forward) d = d - 1 end
+  while d < zd do drehe(1) fahre(turtle.forward) d = d + 1 end
+end
+
+local function hoehe(zy)
+  while y < zy do fahre(turtle.up) y = y + 1 end
+  while y > zy do fahre(turtle.down) y = y - 1 end
+end
+
+local function finde(m)
+  for s = SLOTS[m][1], SLOTS[m][2] do
+    if turtle.getItemCount(s) > 0 then return s end
+  end
+end
+
+-- Nur am Startplatz aufrufen
+local function laden()
+  turtle.select(16)
+  if fuel() < 15000 then turtle.refuel() end
+  while fuel() < 1000 do
+    print("Kohle in Slot 16 legen!")
+    sleep(5)
+    turtle.select(16)
+    turtle.refuel()
+  end
+  for m, richtung in pairs({D = 2, H = 1, L = 0}) do
+    drehe(richtung)
+    repeat
+      for s = SLOTS[m][1], SLOTS[m][2] do
+        local platz = turtle.getItemSpace(s)
+        if platz > 0 then
+          turtle.select(s)
+          turtle.suck(platz)
+        end
+      end
+      if not finde(m) then
+        print(NAME[m] .. " fehlen in der Kiste!")
+        sleep(10)
+      end
+    until finde(m)
+  end
+  drehe(0)
+end
+
+local function nachladen()
+  local zi, zd, zy = i, d, y
+  print("Hole Nachschub...")
+  gehe(HI, HD)
+  hoehe(0)
+  laden()
+  hoehe(zy)
+  gehe(zi, zd)
+end
+
+local function setze(m)
+  while not turtle.detectDown() do
+    local s = finde(m)
+    if not s then
+      nachladen()
+    else
+      turtle.select(s)
+      if not turtle.placeDown() then
+        print("Kann hier nicht bauen!")
+        sleep(5)
+      end
+    end
+  end
+end
+
+if not start and fs.exists(DATEI) then
+  local h = fs.open(DATEI, "r")
+  start = tonumber(h.readLine())
+  h.close()
+end
+start = start or 1
+
+laden()
+for schicht = start, HOEHE do
+  print("Schicht " .. schicht .. " von " .. HOEHE)
+  local h = fs.open(DATEI, "w")
+  h.writeLine(tostring(schicht))
+  h.close()
+  hoehe(schicht)
+  for zd = 0, 10 do
+    local a, b, s = 0, 88, 1
+    if zd > 6 then b = 10 end
+    if i > b / 2 then a, b, s = b, 0, -1 end
+    for zi = a, b, s do
+      local m = plan(zi, zd, schicht - 1)
+      if m then
+        gehe(zi, zd)
+        if fuel() < 200 then nachladen() end
+        setze(m)
+      end
+    end
+  end
+end
+gehe(HI, HD)
+hoehe(0)
+drehe(0)
+fs.delete(DATEI)
+print("Mauer fertig!")
