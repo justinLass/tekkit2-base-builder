@@ -28,8 +28,8 @@ for row = 1, size do
     if col < size then vor() end
   end
   if row < size then
-    local dreh = turtle.turnRight
-    if row % 2 == 1 then dreh = turtle.turnLeft end
+    local dreh = turtle.turnLeft
+    if row % 2 == 1 then dreh = turtle.turnRight end
     dreh()
     vor()
     dreh()
