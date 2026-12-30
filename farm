@@ -1,0 +1,165 @@
+-- farm: zeigt Bestand, EMC gesamt und EMC pro Minute und Stunde.
+-- Liest eine Black Hole Unit (oder Kisten) neben dem Computer
+-- oder ueber Wired Modems aus.
+-- farm scan   zeigt, was gefunden wird
+
+local TITEL = "EMC FARM"
+local NAME = "Red Matter Furnaces"
+local ITEM = "projecte:rm_furnace"
+local EMC = 10059784 -- pro Stueck
+local PAUSE = 5      -- Sekunden zwischen den Messungen
+
+local function lager()
+  local liste = {}
+  for _, name in ipairs(peripheral.getNames()) do
+    local p = peripheral.wrap(name)
+    if p and p.list then liste[#liste + 1] = {name = name, p = p} end
+  end
+  return liste
+end
+
+if ({...})[1] == "scan" then
+  local l = lager()
+  print(#l .. " Lager gefunden")
+  for _, k in ipairs(l) do
+    print(k.name)
+    for _, item in pairs(k.p.list()) do
+      print("  " .. item.count .. "x " .. item.name)
+    end
+  end
+  return
+end
+
+-- Bestand und Anzahl der gelesenen Lager
+local function zaehle()
+  local menge, n = 0, 0
+  for _, k in ipairs(lager()) do
+    local ok, inhalt = pcall(k.p.list)
+    if ok and inhalt then
+      n = n + 1
+      for _, item in pairs(inhalt) do
+        if item.name == ITEM then menge = menge + item.count end
+      end
+    end
+  end
+  return menge, n
+end
+
+-- 1234567 -> 1.234.567
+local function punkte(z)
+  local r = string.format("%.0f", z):reverse():gsub("(%d%d%d)", "%1."):reverse()
+  if r:sub(1, 1) == "." then r = r:sub(2) end
+  return r
+end
+
+-- 603587040 -> 603,59 Mio
+local function kurz(z)
+  local stufen = {{1e15, "Brd"}, {1e12, "Bio"}, {1e9, "Mrd"}, {1e6, "Mio"}}
+  for _, s in ipairs(stufen) do
+    if z >= s[1] then
+      return (string.format("%.2f", z / s[1]):gsub("%.", ",")) .. " " .. s[2]
+    end
+  end
+  return punkte(z)
+end
+
+-- Messung: es zaehlt nur, was dazukommt. Rausnehmen stoert nicht.
+local alt, altN
+local gemacht = 0
+local verlauf = {} -- {Zeit, bis dahin gemacht}
+
+local function messe()
+  local menge, n = zaehle()
+  local jetzt = os.clock()
+  if n > 0 then
+    -- nur vergleichen, wenn dieselbe Zahl Lager gelesen wurde
+    if alt and n == altN and menge > alt then
+      gemacht = gemacht + (menge - alt)
+    end
+    alt, altN = menge, n
+  end
+  verlauf[#verlauf + 1] = {jetzt, gemacht}
+  while verlauf[2] and jetzt - verlauf[2][1] >= 3600 do
+    table.remove(verlauf, 1)
+  end
+  return menge, n
+end
+
+-- Produktion der letzten sek Sekunden, dazu die gemessene Zeit
+local function seit(sek)
+  local ende = verlauf[#verlauf]
+  local anfang = verlauf[1]
+  for i = #verlauf, 1, -1 do
+    if ende[1] - verlauf[i][1] >= sek then
+      anfang = verlauf[i]
+      break
+    end
+  end
+  return ende[2] - anfang[2], ende[1] - anfang[1]
+end
+
+local function rate(sek)
+  local stueck, zeit = seit(sek)
+  if zeit < 55 then return nil end
+  return stueck / zeit * sek, zeit < sek * 0.98
+end
+
+local function zeige(mon)
+  local menge, n = messe()
+  local zeilen = {}
+  local function dazu(t, f) zeilen[#zeilen + 1] = {t, f} end
+  local function tempo(titel, sek)
+    dazu(titel, colors.white)
+    local stueck, geschaetzt = rate(sek)
+    if not stueck then
+      dazu("misst noch...", colors.gray)
+    else
+      local s = string.format("%.1f", stueck):gsub("%.", ",")
+      if stueck >= 100 or stueck == math.floor(stueck) then s = punkte(stueck) end
+      local vor = geschaetzt and "~" or "+"
+      dazu(vor .. kurz(stueck * EMC) .. " (" .. s .. ")", colors.yellow)
+    end
+  end
+
+  dazu(TITEL, colors.lightBlue)
+  dazu("", colors.white)
+  if n == 0 then
+    dazu("Kein Lager gefunden!", colors.orange)
+  else
+    dazu(NAME, colors.white)
+    dazu(punkte(menge), colors.red)
+    dazu("EMC gesamt", colors.white)
+    dazu(punkte(menge * EMC), colors.lime)
+    tempo("EMC pro Minute", 60)
+    tempo("EMC pro Stunde", 3600)
+  end
+
+  local breit = 0
+  for _, z in ipairs(zeilen) do breit = math.max(breit, #z[1]) end
+  local w, h
+  for g = 10, 1, -1 do
+    mon.setTextScale(g / 2)
+    w, h = mon.getSize()
+    if w >= breit and h >= #zeilen then break end
+  end
+  mon.setBackgroundColor(colors.black)
+  mon.clear()
+  local oben = math.max(0, math.floor((h - #zeilen) / 2))
+  for y, z in ipairs(zeilen) do
+    mon.setTextColor(mon.isColor() and z[2] or colors.white)
+    mon.setCursorPos(math.max(1, math.floor((w - #z[1]) / 2) + 1), oben + y)
+    mon.write(z[1])
+  end
+end
+
+print("Farm-Anzeige laeuft. Beenden mit Strg+T")
+while true do
+  local mon = peripheral.find("monitor")
+  if mon then
+    local ok, fehler = pcall(zeige, mon)
+    if not ok then print(fehler) end
+  else
+    print("Kein Monitor gefunden!")
+  end
+  sleep(PAUSE)
+end
