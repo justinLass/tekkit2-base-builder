@@ -1,165 +1,163 @@
--- farm: zeigt Bestand, EMC gesamt und EMC pro Minute und Stunde.
--- Liest eine Black Hole Unit (oder Kisten) neben dem Computer
--- oder ueber Wired Modems aus.
--- farm scan   zeigt, was gefunden wird
+-- farm: shows stock, total EMC and EMC per minute and hour.
+-- Reads a Black Hole Unit (or chests) next to the computer
+-- or connected with wired modems.
+-- farm scan   lists everything it can find
 
-local TITEL = "EMC FARM"
+local TITLE = "EMC FARM"
 local NAME = "Red Matter Furnaces"
 local ITEM = "projecte:rm_furnace"
-local EMC = 10059784 -- pro Stueck
-local PAUSE = 5      -- Sekunden zwischen den Messungen
+local EMC = 10059784 -- per item
+local PAUSE = 5      -- seconds between updates
 
-local function lager()
-  local liste = {}
+local function storages()
+  local list = {}
   for _, name in ipairs(peripheral.getNames()) do
     local p = peripheral.wrap(name)
-    if p and p.list then liste[#liste + 1] = {name = name, p = p} end
+    if p and p.list then list[#list + 1] = {name = name, p = p} end
   end
-  return liste
+  return list
 end
 
 if ({...})[1] == "scan" then
-  local l = lager()
-  print(#l .. " Lager gefunden")
-  for _, k in ipairs(l) do
-    print(k.name)
-    for _, item in pairs(k.p.list()) do
+  local l = storages()
+  print(#l .. " storage(s) found")
+  for _, s in ipairs(l) do
+    print(s.name)
+    for _, item in pairs(s.p.list()) do
       print("  " .. item.count .. "x " .. item.name)
     end
   end
   return
 end
 
--- Bestand und Anzahl der gelesenen Lager
-local function zaehle()
-  local menge, n = 0, 0
-  for _, k in ipairs(lager()) do
-    local ok, inhalt = pcall(k.p.list)
-    if ok and inhalt then
+-- Item count and number of storages read
+local function count()
+  local total, n = 0, 0
+  for _, s in ipairs(storages()) do
+    local ok, items = pcall(s.p.list)
+    if ok and items then
       n = n + 1
-      for _, item in pairs(inhalt) do
-        if item.name == ITEM then menge = menge + item.count end
+      for _, item in pairs(items) do
+        if item.name == ITEM then total = total + item.count end
       end
     end
   end
-  return menge, n
+  return total, n
 end
 
--- 1234567 -> 1.234.567
-local function punkte(z)
-  local r = string.format("%.0f", z):reverse():gsub("(%d%d%d)", "%1."):reverse()
-  if r:sub(1, 1) == "." then r = r:sub(2) end
+-- 1234567 -> 1,234,567
+local function commas(z)
+  local r = string.format("%.0f", z):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  if r:sub(1, 1) == "," then r = r:sub(2) end
   return r
 end
 
--- 603587040 -> 603,59 Mio
-local function kurz(z)
-  local stufen = {{1e15, "Brd"}, {1e12, "Bio"}, {1e9, "Mrd"}, {1e6, "Mio"}}
-  for _, s in ipairs(stufen) do
-    if z >= s[1] then
-      return (string.format("%.2f", z / s[1]):gsub("%.", ",")) .. " " .. s[2]
-    end
+-- 603587040 -> 603.59 M
+local function short(z)
+  local steps = {{1e15, "Qa"}, {1e12, "T"}, {1e9, "B"}, {1e6, "M"}}
+  for _, s in ipairs(steps) do
+    if z >= s[1] then return string.format("%.2f %s", z / s[1], s[2]) end
   end
-  return punkte(z)
+  return commas(z)
 end
 
--- Messung: es zaehlt nur, was dazukommt. Rausnehmen stoert nicht.
-local alt, altN
-local gemacht = 0
-local verlauf = {} -- {Zeit, bis dahin gemacht}
+-- Only counts what is added. Taking items out does not matter.
+local last, lastN
+local made = 0
+local history = {} -- {time, made so far}
 
-local function messe()
-  local menge, n = zaehle()
-  local jetzt = os.clock()
+local function measure()
+  local total, n = count()
+  local now = os.clock()
   if n > 0 then
-    -- nur vergleichen, wenn dieselbe Zahl Lager gelesen wurde
-    if alt and n == altN and menge > alt then
-      gemacht = gemacht + (menge - alt)
+    -- only compare if the same number of storages was read
+    if last and n == lastN and total > last then
+      made = made + (total - last)
     end
-    alt, altN = menge, n
+    last, lastN = total, n
   end
-  verlauf[#verlauf + 1] = {jetzt, gemacht}
-  while verlauf[2] and jetzt - verlauf[2][1] >= 3600 do
-    table.remove(verlauf, 1)
+  history[#history + 1] = {now, made}
+  while history[2] and now - history[2][1] >= 3600 do
+    table.remove(history, 1)
   end
-  return menge, n
+  return total, n
 end
 
--- Produktion der letzten sek Sekunden, dazu die gemessene Zeit
-local function seit(sek)
-  local ende = verlauf[#verlauf]
-  local anfang = verlauf[1]
-  for i = #verlauf, 1, -1 do
-    if ende[1] - verlauf[i][1] >= sek then
-      anfang = verlauf[i]
+-- Items made in the last sec seconds, and the time measured
+local function since(sec)
+  local stop = history[#history]
+  local first = history[1]
+  for i = #history, 1, -1 do
+    if stop[1] - history[i][1] >= sec then
+      first = history[i]
       break
     end
   end
-  return ende[2] - anfang[2], ende[1] - anfang[1]
+  return stop[2] - first[2], stop[1] - first[1]
 end
 
-local function rate(sek)
-  local stueck, zeit = seit(sek)
-  if zeit < 55 then return nil end
-  return stueck / zeit * sek, zeit < sek * 0.98
+local function rate(sec)
+  local items, time = since(sec)
+  if time < 55 then return nil end
+  return items / time * sec, time < sec * 0.98
 end
 
-local function zeige(mon)
-  local menge, n = messe()
-  local zeilen = {}
-  local function dazu(t, f) zeilen[#zeilen + 1] = {t, f} end
-  local function tempo(titel, sek)
-    dazu(titel, colors.white)
-    local stueck, geschaetzt = rate(sek)
-    if not stueck then
-      dazu("misst noch...", colors.gray)
+local function show(mon)
+  local total, n = measure()
+  local lines = {}
+  local function add(t, c) lines[#lines + 1] = {t, c} end
+  local function speed(title, sec)
+    add(title, colors.white)
+    local items, estimated = rate(sec)
+    if not items then
+      add("measuring...", colors.gray)
     else
-      local s = string.format("%.1f", stueck):gsub("%.", ",")
-      if stueck >= 100 or stueck == math.floor(stueck) then s = punkte(stueck) end
-      local vor = geschaetzt and "~" or "+"
-      dazu(vor .. kurz(stueck * EMC) .. " (" .. s .. ")", colors.yellow)
+      local s = string.format("%.1f", items)
+      if items >= 100 or items == math.floor(items) then s = commas(items) end
+      local sign = estimated and "~" or "+"
+      add(sign .. short(items * EMC) .. " (" .. s .. ")", colors.yellow)
     end
   end
 
-  dazu(TITEL, colors.lightBlue)
-  dazu("", colors.white)
+  add(TITLE, colors.lightBlue)
+  add("", colors.white)
   if n == 0 then
-    dazu("Kein Lager gefunden!", colors.orange)
+    add("No storage found!", colors.orange)
   else
-    dazu(NAME, colors.white)
-    dazu(punkte(menge), colors.red)
-    dazu("EMC gesamt", colors.white)
-    dazu(punkte(menge * EMC), colors.lime)
-    tempo("EMC pro Minute", 60)
-    tempo("EMC pro Stunde", 3600)
+    add(NAME, colors.white)
+    add(commas(total), colors.red)
+    add("Total EMC", colors.white)
+    add(commas(total * EMC), colors.lime)
+    speed("EMC per minute", 60)
+    speed("EMC per hour", 3600)
   end
 
-  local breit = 0
-  for _, z in ipairs(zeilen) do breit = math.max(breit, #z[1]) end
+  local wide = 0
+  for _, l in ipairs(lines) do wide = math.max(wide, #l[1]) end
   local w, h
   for g = 10, 1, -1 do
     mon.setTextScale(g / 2)
     w, h = mon.getSize()
-    if w >= breit and h >= #zeilen then break end
+    if w >= wide and h >= #lines then break end
   end
   mon.setBackgroundColor(colors.black)
   mon.clear()
-  local oben = math.max(0, math.floor((h - #zeilen) / 2))
-  for y, z in ipairs(zeilen) do
-    mon.setTextColor(mon.isColor() and z[2] or colors.white)
-    mon.setCursorPos(math.max(1, math.floor((w - #z[1]) / 2) + 1), oben + y)
-    mon.write(z[1])
+  local top = math.max(0, math.floor((h - #lines) / 2))
+  for y, l in ipairs(lines) do
+    mon.setTextColor(mon.isColor() and l[2] or colors.white)
+    mon.setCursorPos(math.max(1, math.floor((w - #l[1]) / 2) + 1), top + y)
+    mon.write(l[1])
   end
 end
 
-print("Farm-Anzeige laeuft. Beenden mit Strg+T")
+print("Farm display running. Hold Ctrl+T to stop")
 while true do
   local mon = peripheral.find("monitor")
   if mon then
-    local ok, fehler = pcall(zeige, mon)
-    if not ok then print(fehler) end
+    local ok, err = pcall(show, mon)
+    if not ok then print(err) end
   else
-    print("Kein Monitor gefunden!")
+    print("No monitor found!")
   end
   sleep(PAUSE)
 end
