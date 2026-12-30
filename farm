@@ -1,13 +1,16 @@
 -- farm: shows stock, total EMC and EMC per minute and hour.
 -- Reads a Black Hole Unit (or chests) next to the computer
 -- or connected with wired modems.
--- farm scan   lists everything it can find
+-- farm          main computer (next to the storage)
+-- farm screen   second computer, shows the same by radio
+-- farm scan     lists everything it can find
 
 local TITLE = "EMC FARM"
 local NAME = "Red Matter Furnaces"
 local ITEM = "projecte:rm_furnace"
 local EMC = 10059784 -- per item
 local PAUSE = 5      -- seconds between updates
+local CHANNEL = "emcfarm" -- same on both computers
 
 local function storages()
   local list = {}
@@ -18,7 +21,9 @@ local function storages()
   return list
 end
 
-if ({...})[1] == "scan" then
+local mode = ({...})[1]
+
+if mode == "scan" then
   local l = storages()
   print(#l .. " storage(s) found")
   for _, s in ipairs(l) do
@@ -102,7 +107,7 @@ local function rate(sec)
   return items / time * sec, time < sec * 0.98
 end
 
-local function show(mon)
+local function build()
   local total, n = measure()
   local lines = {}
   local function add(t, c) lines[#lines + 1] = {t, c} end
@@ -132,6 +137,10 @@ local function show(mon)
     speed("EMC per hour", 3600)
   end
 
+  return lines
+end
+
+local function draw(mon, lines)
   local wide = 0
   for _, l in ipairs(lines) do wide = math.max(wide, #l[1]) end
   local w, h
@@ -150,14 +159,52 @@ local function show(mon)
   end
 end
 
-print("Farm display running. Hold Ctrl+T to stop")
-while true do
-  local mon = peripheral.find("monitor")
-  if mon then
-    local ok, err = pcall(show, mon)
+-- Draws on every monitor connected to this computer
+local function drawAll(lines)
+  for _, mon in ipairs({peripheral.find("monitor")}) do
+    local ok, err = pcall(draw, mon, lines)
     if not ok then print(err) end
+  end
+end
+
+-- Opens wireless and ender modems
+local function openRadio()
+  local found = false
+  for _, name in ipairs(peripheral.getNames()) do
+    if peripheral.getType(name) == "modem" and peripheral.call(name, "isWireless") then
+      if not rednet.isOpen(name) then rednet.open(name) end
+      found = true
+    end
+  end
+  return found
+end
+
+if mode == "screen" then
+  if not openRadio() then
+    print("No wireless or ender modem found!")
+    return
+  end
+  print("Second screen running. Hold Ctrl+T to stop")
+  drawAll({{TITLE, colors.lightBlue}, {"waiting for signal...", colors.gray}})
+  while true do
+    local _, lines = rednet.receive(CHANNEL, 20)
+    if type(lines) == "table" then
+      drawAll(lines)
+    else
+      drawAll({{TITLE, colors.lightBlue}, {"NO SIGNAL", colors.red}})
+    end
+  end
+end
+
+print("Farm display running. Hold Ctrl+T to stop")
+if openRadio() then print("Sending to other screens") end
+while true do
+  local ok, lines = pcall(build)
+  if ok then
+    drawAll(lines)
+    if openRadio() then rednet.broadcast(lines, CHANNEL) end
   else
-    print("No monitor found!")
+    print(lines)
   end
   sleep(PAUSE)
 end
