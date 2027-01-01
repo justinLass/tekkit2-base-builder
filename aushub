@@ -75,4 +75,99 @@ local function gehe(zi, zd)
   while d > zd do drehe(3) vor() d = d - 1 end
   while d < zd do drehe(1) vor() d = d + 1 end
   while i > zi do drehe(2) vor() i = i - 1 end
-  while i
+  while i < zi do drehe(0) vor() i = i + 1 end
+end
+
+-- Kohle aus dem Inventar verbrennen
+local function tanken()
+  if fuel() > 2000 then return end
+  for s = 16, 1, -1 do
+    turtle.select(s)
+    while fuel() < 15000 and turtle.refuel(8) do end
+  end
+  turtle.select(1)
+end
+
+local function heim()
+  hoehe(math.min(-2, y + 2)) -- eine Schicht hoeher ist schon frei
+  gehe(HI, HD)
+  hoehe(HY)
+  drehe(0)
+end
+
+local function pruefe()
+  tanken()
+  if fuel() > 400 then return end
+  local zi, zd, zy = i, d, y
+  heim()
+  while fuel() < 2000 do
+    print("Kohle leer! Neue ins Inventar legen.")
+    sleep(10)
+    tanken()
+  end
+  hoehe(math.min(-2, zy + 2))
+  gehe(zi, zd)
+  hoehe(zy)
+end
+
+-- Fahrhoehen: jede raeumt 3 Schichten auf einmal
+local lagen = {}
+local c = OBEN - 1
+while c - 1 >= UNTEN do
+  lagen[#lagen + 1] = c
+  c = c - 3
+end
+if c + 1 >= UNTEN then lagen[#lagen + 1] = UNTEN end
+
+local lage, reihe = 1, D1
+if fs.exists(DATEI) then
+  local h = fs.open(DATEI, "r")
+  lage = tonumber(h.readLine())
+  reihe = tonumber(h.readLine())
+  h.close()
+  print("Mache weiter bei Lage " .. lage)
+end
+
+local ende = os.clock() + STUNDEN * 3600
+local fertig = true
+tanken()
+while fuel() < 2000 do
+  print("Kohle ins Inventar legen!")
+  sleep(5)
+  tanken()
+end
+while lage <= #lagen and fertig do
+  local zy = lagen[lage]
+  print("Lage " .. lage .. ": raeumt bis Y " .. math.max(zy - 1, UNTEN) + 63)
+  hoehe(zy)
+  while reihe <= D2 do
+    local h = fs.open(DATEI, "w")
+    h.writeLine(tostring(lage))
+    h.writeLine(tostring(reihe))
+    h.close()
+    if os.clock() > ende then
+      fertig = false
+      break
+    end
+    local a, b, s = 1, 98, 1
+    if i > 49 then a, b, s = 98, 1, -1 end
+    for zi = a, b, s do
+      gehe(zi, reihe)
+      if zy < OBEN and turtle.detectUp() then turtle.digUp() end
+      if zy > UNTEN and turtle.detectDown() then turtle.digDown() end
+      pruefe()
+    end
+    reihe = reihe + 1
+  end
+  if fertig then
+    lage = lage + 1
+    reihe = D1
+  end
+end
+heim()
+if fertig then
+  fs.delete(DATEI)
+  print("Aushub fertig!")
+else
+  print("Zeit um. Weiter mit demselben Befehl.")
+end
