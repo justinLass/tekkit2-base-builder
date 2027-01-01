@@ -1,0 +1,230 @@
+-- innen [unten]
+-- Baut die Innenwaende unter der Base, einen Block innerhalb vom
+-- Sockel, von Y 61 nach unten bis Y <unten> (normal 29).
+-- Turtle MIT SPITZHACKE auf Y 61 direkt UNTER dem Boden,
+-- bei X 8126 / Z -4355, Blick nach OSTEN.
+-- UEBER ihr Kiste mit Wandbloecken (im Boden), VOR ihr Kiste mit Lampen
+local args = {...}
+local UNTEN = tonumber(args[1]) or 29
+local DATEI = "innen.hoehe"
+local HI, HD, HY = 34, 49, 61 -- Startplatz, HY = Hoehe
+local SLOTS = {D = {1, 12}, L = {13, 15}}
+local NAME = {D = "Wandbloecke", L = "Lampen"}
+
+-- i nach Osten, d nach Sueden (1-98), y = echte Hoehe
+-- dir: 0 Osten, 1 Sueden, 2 Westen, 3 Norden
+local i, d, y, dir = HI, HD, HY, 0
+
+-- Muster: p = Platz in der Wand (0-97), h = Hoehe
+local function muster(p, h)
+  if h == 45 then return "L" end -- Lichtlinie rundherum
+  local c = math.abs(p - 48.5)
+  local streifen = c == 7.5 or c == 22.5 or c == 37.5
+  if streifen and (h >= 33 and h <= 41 or h >= 49 and h <= 57) then return "L" end
+  return "D"
+end
+
+local function fuel()
+  local l = turtle.getFuelLevel()
+  if l == "unlimited" then return math.huge end
+  return l
+end
+
+-- Erde, Stein usw. darf weg, eigene Bloecke und Turtles nicht
+local eigene = {}
+local function fremd(block)
+  return not (eigene[block.name] or block.name:find("computercraft")
+    or block.name:find("chest"))
+end
+
+local function raeume(inspect, dig)
+  local da, block = inspect()
+  if da and fremd(block) then
+    turtle.select(1)
+    return dig()
+  end
+  return false
+end
+
+local function fahre(fn, inspect, dig)
+  while not fn() do
+    if fuel() == 0 then
+      print("Kein Treibstoff! Kohle in Slot 16.")
+      turtle.select(16)
+      turtle.refuel()
+      sleep(2)
+    elseif not raeume(inspect, dig) then
+      print("Weg blockiert!")
+      sleep(2)
+    end
+  end
+end
+
+local function drehe(ziel)
+  local n = (ziel - dir) % 4
+  if n == 3 then
+    turtle.turnLeft()
+  else
+    for _ = 1, n do turtle.turnRight() end
+  end
+  dir = ziel
+end
+
+local function vor() fahre(turtle.forward, turtle.inspect, turtle.dig) end
+
+local function gehe(zi, zd)
+  while i > zi do drehe(2) vor() i = i - 1 end
+  while i < zi do drehe(0) vor() i = i + 1 end
+  while d > zd do drehe(3) vor() d = d - 1 end
+  while d < zd do drehe(1) vor() d = d + 1 end
+end
+
+local function hoehe(zy)
+  while y < zy do fahre(turtle.up, turtle.inspectUp, turtle.digUp) y = y + 1 end
+  while y > zy do fahre(turtle.down, turtle.inspectDown, turtle.digDown) y = y - 1 end
+end
+
+local function finde(m)
+  for s = SLOTS[m][1], SLOTS[m][2] do
+    if turtle.getItemCount(s) > 0 then
+      if not eigene[m] then
+        eigene[m] = turtle.getItemDetail(s).name
+        eigene[eigene[m]] = true
+      end
+      -- abgebaute Erde nicht verbauen
+      if turtle.getItemDetail(s).name == eigene[m] then return s end
+    end
+  end
+end
+
+-- Fremdes wegwerfen, damit Platz fuer Bloecke ist
+local function muell()
+  for m, b in pairs(SLOTS) do
+    for s = b[1], b[2] do
+      if eigene[m] and turtle.getItemCount(s) > 0
+        and turtle.getItemDetail(s).name ~= eigene[m] then
+        turtle.select(s)
+        turtle.drop()
+      end
+    end
+  end
+end
+
+-- Nur am Startplatz. brauche = Material, ohne das es nicht weitergeht
+local function laden(brauche)
+  drehe(3)
+  muell()
+  drehe(0)
+  turtle.select(16)
+  while fuel() < 19000 and turtle.refuel(1) do end
+  while fuel() < 1500 do
+    print("Kohle in Slot 16 legen!")
+    sleep(5)
+    while fuel() < 19000 and turtle.refuel(1) do end
+  end
+  while true do
+    for m, saug in pairs({D = turtle.suckUp, L = turtle.suck}) do
+      for s = SLOTS[m][1], SLOTS[m][2] do
+        local platz = turtle.getItemSpace(s)
+        if platz > 0 then
+          turtle.select(s)
+          saug(platz)
+        end
+      end
+    end
+    finde("D")
+    finde("L")
+    if finde(brauche) then return end
+    print(NAME[brauche] .. " fehlen in der Kiste!")
+    sleep(10)
+  end
+end
+
+local function nachladen(m)
+  local zi, zd, zy = i, d, y
+  print("Hole Nachschub...")
+  -- von der Wand weg in den freien Raum, dann heim
+  gehe(math.max(2, math.min(97, i)), math.max(2, math.min(97, d)))
+  gehe(HI, HD)
+  hoehe(HY)
+  laden(m)
+  hoehe(zy)
+  gehe(math.max(2, math.min(97, zi)), math.max(2, math.min(97, zd)))
+  gehe(zi, zd)
+end
+
+local function setze(m, inspect, dig, place, blick)
+  while true do
+    if blick then drehe(blick) end
+    local da, block = inspect()
+    if da and not fremd(block) then return end
+    if da then
+      turtle.select(1)
+      dig()
+    end
+    local s = finde(m)
+    if not s then
+      nachladen(m)
+    else
+      turtle.select(s)
+      if place() then return end
+      print("Kann hier nicht bauen!")
+      sleep(2)
+    end
+  end
+end
+
+-- einmal rundherum: {i, d, Platz in der Wand, Blick nach aussen}
+local ring = {}
+for p = 0, 96 do ring[#ring + 1] = {1 + p, 1, p, 3} end
+for p = 0, 96 do ring[#ring + 1] = {98, 1 + p, p, 0} end
+for p = 0, 96 do ring[#ring + 1] = {98 - p, 98, p, 1} end
+for p = 0, 96 do ring[#ring + 1] = {1, 98 - p, p, 2} end
+
+local start = 61
+if fs.exists(DATEI) then
+  local h = fs.open(DATEI, "r")
+  start = tonumber(h.readLine())
+  h.close()
+  print("Mache weiter bei Y " .. start)
+end
+
+laden("D")
+for wand = start, UNTEN, -1 do
+  print("Wand Y " .. wand .. " (bis Y " .. UNTEN .. ")")
+  local h = fs.open(DATEI, "w")
+  h.writeLine(tostring(wand))
+  h.close()
+  if wand > UNTEN then
+    -- eine Ebene tiefer fahren und nach oben setzen
+    hoehe(wand - 1)
+    for _, r in ipairs(ring) do
+      gehe(r[1], r[2])
+      if fuel() < 600 then nachladen("D") end
+      setze(muster(r[3], wand), turtle.inspectUp, turtle.digUp, turtle.placeUp)
+    end
+  else
+    -- unterste Reihe von innen setzen, erst die Ecken
+    gehe(2, 2)
+    hoehe(wand)
+    for _, e in ipairs({{2, 1, 2}, {98, 2, 3}, {97, 98, 0}, {1, 97, 1}}) do
+      local innenI = math.max(2, math.min(97, e[1]))
+      local innenD = math.max(2, math.min(97, e[2]))
+      gehe(innenI, innenD)
+      gehe(e[1], e[2])
+      setze(muster(0, wand), turtle.inspect, turtle.dig, turtle.place, e[3])
+      gehe(innenI, innenD)
+    end
+    for _, r in ipairs(ring) do
+      if r[3] > 0 then
+        gehe(math.max(2, math.min(97, r[1])), math.max(2, math.min(97, r[2])))
+        setze(muster(r[3], wand), turtle.inspect, turtle.dig, turtle.place, r[4])
+      end
+    end
+  end
+end
+gehe(HI, HD)
+hoehe(HY)
+drehe(0)
+fs.delete(DATEI)
+print("Innenwaende fertig!")
