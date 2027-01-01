@@ -8,7 +8,7 @@ local args = {...}
 local TEIL = tonumber(args[2]) or 1
 local VON = tonumber(args[3]) or 1
 local OBEN = math.min(61, tonumber(args[1]) or 61) - 63
-local UNTEN = 31 - 63 -- tiefer als Y 31 nie
+local UNTEN = (tonumber(args[4]) or 31) - 63 -- unterste Schicht
 local DATEI = "aushub.stand"
 
 -- Streifen: i 1-98 nach Osten, d nach Sueden
