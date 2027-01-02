@@ -2,6 +2,7 @@
 -- lager <columns> <rows>   turtle: scan the whole wall again and again
 -- lager screen             computer with monitor: show the result
 -- Turtle starts at the BOTTOM LEFT barrel and looks at the wall.
+-- Starts again by itself after a restart. To stop that: delete startup
 
 local PAUSE = 5 -- minutes between two scans
 local CHANNEL = "lager"
@@ -15,6 +16,26 @@ local function openRadio()
     end
   end
   return false
+end
+
+-- Start this program again after every reboot
+local function autostart(...)
+  local line = 'sleep(3) shell.run("' .. table.concat({shell.getRunningProgram(), ...}, '", "') .. '")'
+  if fs.exists("startup") then
+    local f = fs.open("startup", "r")
+    local old = f.readAll()
+    f.close()
+    if old == line then return end
+    if not old:find("lager", 1, true) then
+      print("There is another startup file, autostart is OFF")
+      return
+    end
+  end
+  local f = fs.open("startup", "w")
+  f.write(line)
+  f.close()
+  if not os.getComputerLabel() then os.setComputerLabel("lager") end
+  print("Autostart is on")
 end
 
 -- Used slots, all slots and fill level (0-1) of the barrel in front
@@ -71,9 +92,10 @@ if args[1] == "screen" then
     end
   end
 
-  if not openRadio() then
+  autostart("screen")
+  while not openRadio() do
     print("No wireless or ender modem found!")
-    return
+    sleep(5)
   end
   print("Storage screen running. Hold Ctrl+T to stop")
   local lines = {{"Storage System", colors.lightBlue}, {"waiting...", colors.gray}}
@@ -103,6 +125,7 @@ if not COLS or not ROWS or not turtle then
   print("Usage: lager test | <columns> <rows> | screen")
   return
 end
+autostart(args[1], args[2], "resume")
 if not openRadio() then print("No modem, results are not sent!") end
 
 local result = {} -- last complete scan
@@ -112,16 +135,28 @@ local function send()
   if openRadio() then rednet.broadcast(result, CHANNEL) end
 end
 
-local function move(fn)
+-- Remember the position, the fuel level and the step that comes next.
+-- After a restart the fuel level tells if that step was done.
+local function save(dc, dr)
+  local f = fs.open("lager.pos", "w")
+  f.write(table.concat({col, row, tostring(turtle.getFuelLevel()), dc, dr}, " "))
+  f.close()
+end
+
+local function move(fn, dc, dr)
+  save(dc, dr)
   while not fn() do
     if turtle.getFuelLevel() == 0 then
       print("No fuel! Put coal into the turtle")
       for s = 1, 16 do turtle.select(s) turtle.refuel() end
+      save(dc, dr)
     else
       print("Way blocked!")
     end
     sleep(2)
   end
+  col, row = col + dc, row + dr
+  save(0, 0)
 end
 
 -- Burns coal from the turtle, then from a chest on its left side
@@ -144,19 +179,66 @@ local function refuel()
 end
 
 local function goRow(r)
-  while row < r do move(turtle.up) row = row + 1 end
-  while row > r do move(turtle.down) row = row - 1 end
+  while row < r do move(turtle.up, 0, 1) end
+  while row > r do move(turtle.down, 0, -1) end
+end
+
+local function goHome()
+  goRow(1)
+  turtle.turnLeft()
+  while col > 1 do move(turtle.forward, -1, 0) end
+  turtle.turnRight()
+end
+
+-- After a restart: find out the position, look at the wall, go to the start
+local function resume()
+  if not fs.exists("lager.pos") then return true end
+  local f = fs.open("lager.pos", "r")
+  local c, r, fuel, dc, dr = f.readAll():match("^(%d+) (%d+) (%w+) (%-?%d) (%-?%d)$")
+  f.close()
+  if not c then return false end
+  col, row = tonumber(c), tonumber(r)
+  local now = turtle.getFuelLevel()
+  if (dc ~= "0" or dr ~= "0") and now ~= "unlimited" then
+    fuel = tonumber(fuel)
+    if now == fuel - 1 then
+      col, row = col + tonumber(dc), row + tonumber(dr)
+    elseif now ~= fuel then
+      return false
+    end
+  end
+  local turns = 0
+  while not readBarrel() do
+    turns = turns + 1
+    if turns > 4 then return false end
+    turtle.turnRight()
+  end
+  -- it may have been the coal chest on the left
+  turtle.turnRight()
+  if not readBarrel() then turtle.turnLeft() end
+  goHome()
+  return true
+end
+
+if args[3] == "resume" then
+  print("Going on in 5 seconds. Hold Ctrl+T to stop")
+  sleep(5)
+  if not resume() then
+    print("I do not know where I am. Put me at the start and type:")
+    print("lager " .. COLS .. " " .. ROWS)
+    return
+  end
 end
 
 while true do
+  save(0, 0)
   refuel()
   local used, size, filled, missing = 0, 0, 0, 0
   for c = 1, COLS do
     if c > 1 then
       turtle.turnRight()
-      move(turtle.forward)
+      move(turtle.forward, 1, 0)
       turtle.turnLeft()
-      col = c
     end
     local a, b, s = 1, ROWS, 1
     if row > 1 then a, b, s = ROWS, 1, -1 end
@@ -174,10 +256,7 @@ while true do
   if size > 0 then result = {used = used, size = size, part = filled / size} end
   print("Slots " .. used .. "/" .. size .. ", not readable: " .. missing)
   -- back to the start
-  goRow(1)
-  turtle.turnLeft()
-  while col > 1 do move(turtle.forward) col = col - 1 end
-  turtle.turnRight()
+  goHome()
   for _ = 1, PAUSE * 6 do
     send()
     sleep(10)
