@@ -1,4 +1,5 @@
--- innen [unten]
+-- innen [unten] [start]
+-- start = Reihe, in der es losgeht. Nach einem Neustart nur: innen
 -- Baut die Innenwaende unter der Base, einen Block innerhalb vom
 -- Sockel, von Y 61 nach unten bis Y <unten> (normal 29).
 -- Turtle MIT SPITZHACKE auf Y 61 direkt UNTER dem Boden,
@@ -181,13 +182,13 @@ for p = 0, 96 do ring[#ring + 1] = {98, 1 + p, p, 0} end
 for p = 0, 96 do ring[#ring + 1] = {98 - p, 98, p, 1} end
 for p = 0, 96 do ring[#ring + 1] = {1, 98 - p, p, 2} end
 
-local start = 61
-if fs.exists(DATEI) then
+local start = tonumber(args[2]) or 61
+if not args[2] and fs.exists(DATEI) then
   local h = fs.open(DATEI, "r")
   start = tonumber(h.readLine())
   h.close()
-  print("Mache weiter bei Y " .. start)
 end
+print("Starte bei Y " .. start)
 
 laden("D")
 for wand = start, UNTEN, -1 do
@@ -205,15 +206,20 @@ for wand = start, UNTEN, -1 do
     end
   else
     -- unterste Reihe von innen setzen, erst die Ecken
-    gehe(2, 2)
     hoehe(wand)
+    gehe(2, 2)
     for _, e in ipairs({{2, 1, 2}, {98, 2, 3}, {97, 98, 0}, {1, 97, 1}}) do
       local innenI = math.max(2, math.min(97, e[1]))
       local innenD = math.max(2, math.min(97, e[2]))
       gehe(innenI, innenD)
-      gehe(e[1], e[2])
-      setze(muster(0, wand), turtle.inspect, turtle.dig, turtle.place, e[3])
-      gehe(innenI, innenD)
+      -- steht die Wand davor schon, ist auch die Ecke fertig
+      drehe((e[3] + 1) % 4)
+      local da, block = turtle.inspect()
+      if not da or fremd(block) then
+        gehe(e[1], e[2])
+        setze(muster(0, wand), turtle.inspect, turtle.dig, turtle.place, e[3])
+        gehe(innenI, innenD)
+      end
     end
     for _, r in ipairs(ring) do
       if r[3] > 0 then
