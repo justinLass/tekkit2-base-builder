@@ -1,0 +1,185 @@
+-- lager test               turtle: read the barrel in front of it
+-- lager <columns> <rows>   turtle: scan the whole wall again and again
+-- lager screen             computer with monitor: show the result
+-- Turtle starts at the BOTTOM LEFT barrel and looks at the wall.
+
+local PAUSE = 5 -- minutes between two scans
+local CHANNEL = "lager"
+local args = {...}
+
+local function openRadio()
+  for _, name in ipairs(peripheral.getNames()) do
+    if peripheral.getType(name) == "modem" and peripheral.call(name, "isWireless") then
+      if not rednet.isOpen(name) then rednet.open(name) end
+      return true
+    end
+  end
+  return false
+end
+
+-- Used slots, all slots and fill level (0-1) of the barrel in front
+local function readBarrel()
+  local p = peripheral.wrap("front")
+  if not p or not p.list or not p.size then return nil end
+  local ok, items = pcall(p.list)
+  if not ok or not items then return nil end
+  local used, count, stack, name = 0, 0, 64, "empty"
+  for slot, item in pairs(items) do
+    used = used + 1
+    count = count + item.count
+    if used == 1 then
+      name = item.name
+      local good, meta = pcall(p.getItemMeta, slot)
+      if good and meta and meta.maxCount then stack = meta.maxCount end
+    end
+  end
+  local size = p.size()
+  return used, size, count / (size * stack), name, count
+end
+
+if args[1] == "test" then
+  local used, size, part, name, count = readBarrel()
+  if not used then
+    print("Nothing readable in front!")
+  else
+    print("Item:   " .. name)
+    print("Count:  " .. count)
+    print("Slots:  " .. used .. "/" .. size)
+    print(string.format("Filled: %.1f%%", part * 100))
+  end
+  return
+end
+
+---------------------------------------------------------------- screen
+if args[1] == "screen" then
+  local function draw(mon, lines)
+    local wide = 0
+    for _, l in ipairs(lines) do wide = math.max(wide, #l[1]) end
+    local w, h
+    for g = 10, 1, -1 do
+      mon.setTextScale(g / 2)
+      w, h = mon.getSize()
+      if w >= wide and h >= #lines then break end
+    end
+    mon.setBackgroundColor(colors.black)
+    mon.clear()
+    local top = math.max(0, math.floor((h - #lines) / 2))
+    for y, l in ipairs(lines) do
+      mon.setTextColor(mon.isColor() and l[2] or colors.white)
+      mon.setCursorPos(math.max(1, math.floor((w - #l[1]) / 2) + 1), top + y)
+      mon.write(l[1])
+    end
+  end
+
+  if not openRadio() then
+    print("No wireless or ender modem found!")
+    return
+  end
+  print("Storage screen running. Hold Ctrl+T to stop")
+  local lines = {{"Storage System", colors.lightBlue}, {"waiting...", colors.gray}}
+  while true do
+    for _, mon in ipairs({peripheral.find("monitor")}) do
+      local ok, err = pcall(draw, mon, lines)
+      if not ok then print(err) end
+    end
+    local _, d = rednet.receive(CHANNEL, 60)
+    lines = {{"Storage System", colors.lightBlue}}
+    if type(d) ~= "table" then
+      lines[2] = {"NO SIGNAL", colors.red}
+    elseif not d.size then
+      lines[2] = {"scanning...", colors.gray}
+    else
+      local c = colors.lime
+      if d.part >= 0.9 then c = colors.red elseif d.part >= 0.7 then c = colors.orange end
+      lines[2] = {"Slots: " .. d.used .. "/" .. d.size, colors.white}
+      lines[3] = {"Filled: " .. math.floor(d.part * 100 + 0.5) .. "%", c}
+    end
+  end
+end
+
+---------------------------------------------------------------- turtle
+local COLS, ROWS = tonumber(args[1]), tonumber(args[2])
+if not COLS or not ROWS or not turtle then
+  print("Usage: lager test | <columns> <rows> | screen")
+  return
+end
+if not openRadio() then print("No modem, results are not sent!") end
+
+local result = {} -- last complete scan
+local col, row = 1, 1 -- column from the left, row from the bottom
+
+local function send()
+  if openRadio() then rednet.broadcast(result, CHANNEL) end
+end
+
+local function move(fn)
+  while not fn() do
+    if turtle.getFuelLevel() == 0 then
+      print("No fuel! Put coal into the turtle")
+      for s = 1, 16 do turtle.select(s) turtle.refuel() end
+    else
+      print("Way blocked!")
+    end
+    sleep(2)
+  end
+end
+
+-- Burns coal from the turtle, then from a chest on its left side
+local function refuel()
+  local function burn()
+    for s = 1, 16 do
+      turtle.select(s)
+      while turtle.getFuelLevel() ~= "unlimited" and turtle.getFuelLevel() < 2000
+        and turtle.refuel(1) do end
+    end
+    turtle.select(1)
+  end
+  burn()
+  if turtle.getFuelLevel() ~= "unlimited" and turtle.getFuelLevel() < 2000 then
+    turtle.turnLeft()
+    turtle.suck(16)
+    turtle.turnRight()
+    burn()
+  end
+end
+
+local function goRow(r)
+  while row < r do move(turtle.up) row = row + 1 end
+  while row > r do move(turtle.down) row = row - 1 end
+end
+
+while true do
+  refuel()
+  local used, size, filled, missing = 0, 0, 0, 0
+  for c = 1, COLS do
+    if c > 1 then
+      turtle.turnRight()
+      move(turtle.forward)
+      turtle.turnLeft()
+      col = c
+    end
+    local a, b, s = 1, ROWS, 1
+    if row > 1 then a, b, s = ROWS, 1, -1 end
+    for r = a, b, s do
+      goRow(r)
+      local u, n, part = readBarrel()
+      if u then
+        used, size, filled = used + u, size + n, filled + part * n
+      else
+        missing = missing + 1
+      end
+    end
+    send()
+  end
+  if size > 0 then result = {used = used, size = size, part = filled / size} end
+  print("Slots " .. used .. "/" .. size .. ", not readable: " .. missing)
+  -- back to the start
+  goRow(1)
+  turtle.turnLeft()
+  while col > 1 do move(turtle.forward) col = col - 1 end
+  turtle.turnRight()
+  for _ = 1, PAUSE * 6 do
+    send()
+    sleep(10)
+  end
+end
